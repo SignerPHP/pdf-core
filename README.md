@@ -30,6 +30,26 @@ PDF objects/values, streams and object streams, trailers, classic and stream xre
 
 `SignatureObjectAssembler::assemble()` accepts an optional integer DocMDP permission (1, 2 or 3). `AppearanceXObject` holds PDF stream operators and resources. `DocumentTimestampObject` represents a PDF dictionary only; no network or token processing exists here.
 
+## Revisions and form fields (read-only)
+
+`RevisionHistory` splits a file into the revisions written by each save, opens any revision as it was saved, and lists the objects added, modified or deleted between two revisions. `FormFieldReader` lists the terminal form fields with their fully qualified names, widgets and pages, `/Lock` dictionaries and signature dictionaries (ByteRange, Contents, DocMDP and FieldMDP transforms). Neither validates anything: they give a validator the facts to judge.
+
+```php
+use SignerPHP\PdfCore\Form\FormFieldReader;
+use SignerPHP\PdfCore\Revision\RevisionHistory;
+
+$history = RevisionHistory::fromContent($pdf);
+$form = (new FormFieldReader)->read($history->snapshot($history->last()->index));
+
+foreach ($form->signatureFields() as $field) {
+    $signed = $history->revisionEndingAt((int) $field->signature?->signedSpanEnd());
+    $changes = $signed === null ? null : $history->changesAfter($signed->index);
+    // $changes->changes: list of ObjectChange (oid, added|modified|deleted, before, after)
+}
+```
+
+A signed span that ends at no revision boundary is reported as `null` by `revisionEndingAt()`. Strings of encrypted documents are returned as stored unless `read()` receives a decryptor, because this package has no security handler.
+
 ## Development with Docker Compose
 
 ```sh
@@ -42,7 +62,7 @@ This package builds and tests with only its own directory mounted. Its test fixt
 
 ## Known inherited limitations
 
-- Classic xrefs, xref streams, object streams, `/Prev` and hybrid `/XRefStm` section merging are supported. A hybrid trailer’s `/XRefStm` is treated as a supplement to that classic table (table entries win on conflict); revision history still comes from `/Prev`.
+- Classic xrefs, xref streams, object streams, `/Prev` and hybrid `/XRefStm` section merging are supported. A hybrid trailer’s `/XRefStm` is treated as a supplement to that classic table (table entries win on conflict, except free entries, which the stream fills); revision history still comes from `/Prev`. A free entry in a later section deletes the object.
 - Regex-based structural inspection is diagnostic, not authoritative parsing.
 - Inline AcroForm/Perms handling, generation serialization and fixed xref entry widths need separate review.
 - FormMDP can be represented using PDF dictionaries but has no dedicated builder yet.
