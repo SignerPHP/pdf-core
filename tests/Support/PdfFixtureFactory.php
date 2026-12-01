@@ -6,7 +6,7 @@ namespace SignerPHP\PdfCore\Tests\Support;
 
 final class PdfFixtureFactory
 {
-    public static function minimalPdf(): string
+    public static function minimalPdf(string $infoDictionary = '<< /Producer (SignerPHP Tests) >>'): string
     {
         $stream = "BT /F1 12 Tf 72 72 Td (Hello) Tj ET\n";
         $objects = [
@@ -14,7 +14,7 @@ final class PdfFixtureFactory
             2 => '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
             3 => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R >>',
             4 => '<< /Length '.strlen($stream)." >>\nstream\n".$stream.'endstream',
-            5 => '<< /Producer (SignerPHP Tests) >>',
+            5 => $infoDictionary,
         ];
 
         $pdf = "%PDF-1.4\n";
