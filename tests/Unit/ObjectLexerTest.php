@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfCore\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfCore\ObjectParser;
 use SignerPHP\PdfCore\Parsing\ObjectLexer;
@@ -126,10 +127,62 @@ final class ObjectLexerTest extends TestCase
         $lexer->start(new StreamReader('(a(b)c)'));
         [$value, $type] = $lexer->nextToken();
         self::assertSame(ObjectParser::T_STRING, $type);
-        self::assertStringContainsString('a(b', (string) $value);
+        self::assertSame('a(b)c', $value);
 
         $lexer = new ObjectLexer;
         $lexer->start(new StreamReader('(abc'));
+        $this->expectExceptionMessage('Invalid string');
+        $lexer->nextToken();
+    }
+
+    /**
+     * @return array<string, array{0:string,1:string}>
+     */
+    public static function literalStringProvider(): array
+    {
+        return [
+            'balanced parentheses' => ['(a(b)c)', 'a(b)c'],
+            'deeply nested parentheses' => ['(x((y)(z))w)', 'x((y)(z))w'],
+            'escaped closing parenthesis' => ['(a\\)b)', 'a\\)b'],
+            'escaped opening parenthesis' => ['(a\\(b)', 'a\\(b'],
+            'trailing escaped backslash' => ['(a\\\\)', 'a\\\\'],
+            'only an escaped backslash' => ['(\\\\)', '\\\\'],
+            'escaped backslash before nested parens' => ['(\\\\(a))', '\\\\(a)'],
+            'odd backslash run escapes the parenthesis' => ['(a\\\\\\)b)', 'a\\\\\\)b'],
+            'octal and line escapes kept raw' => ["(\\053\\n\\\n)", "\\053\\n\\\n"],
+            'empty string' => ['()', ''],
+        ];
+    }
+
+    #[DataProvider('literalStringProvider')]
+    public function test_parse_string_keeps_raw_literal_content(string $input, string $expected): void
+    {
+        $lexer = new ObjectLexer;
+        $lexer->start(new StreamReader($input.' /Next'));
+
+        self::assertSame([$expected, ObjectParser::T_STRING], $lexer->nextToken());
+        self::assertSame(['Next', ObjectParser::T_FIELD], $lexer->nextToken());
+    }
+
+    /**
+     * @return array<string, array{0:string}>
+     */
+    public static function unterminatedStringProvider(): array
+    {
+        return [
+            'missing closer' => ['(abc'],
+            'unbalanced nested parenthesis' => ['(a(b)c'],
+            'closer escaped by odd backslash run' => ['(a\\\\\\)'],
+            'trailing lone backslash' => ['(a\\'],
+        ];
+    }
+
+    #[DataProvider('unterminatedStringProvider')]
+    public function test_parse_string_rejects_unterminated_literal(string $input): void
+    {
+        $lexer = new ObjectLexer;
+        $lexer->start(new StreamReader($input));
+
         $this->expectExceptionMessage('Invalid string');
         $lexer->nextToken();
     }

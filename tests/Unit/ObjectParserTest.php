@@ -32,6 +32,37 @@ final class ObjectParserTest extends TestCase
         self::assertSame('John', $parsed['Name']->val());
     }
 
+    public function test_parser_keeps_nested_parentheses_and_escaped_backslashes_in_literal_strings(): void
+    {
+        $parser = new ObjectParser;
+
+        $parsed = $parser->parseString('<< /T (a(b)c) /Path (C:\\\\dir\\\\) /Esc (x\\)y) /Next 1 >>');
+
+        self::assertInstanceOf(PDFValueObject::class, $parsed);
+        self::assertSame('a(b)c', $parsed['T']->val());
+        self::assertSame('C:\\\\dir\\\\', $parsed['Path']->val());
+        self::assertSame('x\\)y', $parsed['Esc']->val());
+        self::assertSame('1', $parsed['Next']->val());
+
+        self::assertSame('(a(b)c)', (string) $parsed['T']);
+        self::assertSame('(C:\\\\dir\\\\)', (string) $parsed['Path']);
+        self::assertSame('(x\\)y)', (string) $parsed['Esc']);
+    }
+
+    public function test_parser_round_trips_dictionary_with_nested_literal_strings(): void
+    {
+        $parser = new ObjectParser;
+
+        $first = $parser->parseString('<< /Title (Contrato (v2)) /Subject (a\\\\) /Kids [(x(y)) (z\\))] >>');
+        $second = $parser->parseString((string) $first);
+
+        self::assertSame((string) $first, (string) $second);
+        self::assertSame('Contrato (v2)', $second['Title']->val());
+        self::assertSame('a\\\\', $second['Subject']->val());
+        self::assertStringContainsString('(x(y))', (string) $second['Kids']);
+        self::assertStringContainsString('(z\\))', (string) $second['Kids']);
+    }
+
     #[DataProvider('duplicateDictionaryKeyProvider')]
     public function test_parser_rejects_duplicate_dictionary_keys(string $dictionary): void
     {
