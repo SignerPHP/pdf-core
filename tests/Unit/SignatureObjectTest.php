@@ -44,4 +44,32 @@ final class SignatureObjectTest extends TestCase
         self::assertSame('(BR)', (string) $signature['Location']);
         self::assertSame('(contact@example.com)', (string) $signature['ContactInfo']);
     }
+
+    public function test_byte_range_follows_a_smaller_reserved_contents(): void
+    {
+        $signature = (new SignatureObject(13))->withReservedContentsLength(16384);
+        $signature->withSizes(100, 200);
+        $entry = $signature->toPdfEntry();
+
+        preg_match('/\/ByteRange\s*\[\s*0\s+(\d+)\s+(\d+)\s/', $entry, $range);
+
+        self::assertSame(16384, $signature->getReservedContentsLength());
+        // The second range starts right after "<" + 16384 hex characters + ">".
+        self::assertSame((int) $range[1] + 16384 + 2, (int) $range[2]);
+        self::assertStringContainsString('<'.str_repeat('0', 16384).'>', $entry);
+    }
+
+    public function test_default_reserved_contents_is_unchanged(): void
+    {
+        $signature = new SignatureObject(14);
+
+        self::assertSame(SignatureObject::SIGNATURE_MAX_LENGTH, $signature->getReservedContentsLength());
+    }
+
+    public function test_reserved_contents_length_must_be_even_and_positive(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        (new SignatureObject(15))->withReservedContentsLength(1001);
+    }
 }
