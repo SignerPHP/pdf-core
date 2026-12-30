@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfCore\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfCore\SignatureObject;
 
@@ -66,10 +67,30 @@ final class SignatureObjectTest extends TestCase
         self::assertSame(SignatureObject::SIGNATURE_MAX_LENGTH, $signature->getReservedContentsLength());
     }
 
-    public function test_reserved_contents_length_must_be_even_and_positive(): void
+    #[DataProvider('invalidReservedContentsLengths')]
+    public function test_invalid_reserved_contents_length_is_rejected(int $hexLength): void
     {
         $this->expectException(\InvalidArgumentException::class);
 
-        (new SignatureObject(15))->withReservedContentsLength(1001);
+        (new SignatureObject(15))->withReservedContentsLength($hexLength);
+    }
+
+    /** @return array<string, array{int}> */
+    public static function invalidReservedContentsLengths(): array
+    {
+        return [
+            'negative' => [-2],
+            'zero' => [0],
+            'below the minimum' => [1],
+            'odd' => [1001],
+        ];
+    }
+
+    public function test_smallest_reserved_contents_length_is_accepted(): void
+    {
+        $signature = (new SignatureObject(16))->withReservedContentsLength(2);
+
+        self::assertSame(2, $signature->getReservedContentsLength());
+        self::assertSame('<00>', (string) $signature['Contents']);
     }
 }
