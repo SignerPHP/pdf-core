@@ -69,7 +69,6 @@ final class ObjectLexerTest extends TestCase
         $this->setLexerProperty($lexer, 'currentChar', 'x');
 
         $parseHex = new \ReflectionMethod($lexer, 'parseHexString');
-        $parseHex->setAccessible(true);
         try {
             $parseHex->invoke($lexer);
             self::fail('Expected parseHexString exception not thrown.');
@@ -78,7 +77,6 @@ final class ObjectLexerTest extends TestCase
         }
 
         $parseString = new \ReflectionMethod($lexer, 'parseString');
-        $parseString->setAccessible(true);
         try {
             $parseString->invoke($lexer);
             self::fail('Expected parseString exception not thrown.');
@@ -191,7 +189,6 @@ final class ObjectLexerTest extends TestCase
     {
         $lexer = new ObjectLexer;
         $advance = new \ReflectionMethod($lexer, 'advanceChar');
-        $advance->setAccessible(true);
 
         self::assertFalse($advance->invoke($lexer));
     }
@@ -199,7 +196,6 @@ final class ObjectLexerTest extends TestCase
     private function setLexerProperty(ObjectLexer $lexer, string $property, mixed $value): void
     {
         $reflection = new \ReflectionProperty($lexer, $property);
-        $reflection->setAccessible(true);
         $reflection->setValue($lexer, $value);
     }
 }

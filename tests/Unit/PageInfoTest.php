@@ -703,7 +703,6 @@ final class PageInfoTest extends TestCase
     {
         $reflection = new \ReflectionClass($pageInfo);
         $property = $reflection->getProperty('pagesInfo');
-        $property->setAccessible(true);
         $property->setValue($pageInfo, $descriptors);
     }
 }

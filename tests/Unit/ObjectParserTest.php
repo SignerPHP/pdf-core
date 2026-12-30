@@ -209,7 +209,6 @@ final class ObjectParserTest extends TestCase
         $this->setParserTokenState($parser, 'x', ObjectParser::T_SIMPLE);
 
         $parseObject = new \ReflectionMethod($parser, 'parseObject');
-        $parseObject->setAccessible(true);
         try {
             $parseObject->invoke($parser);
             self::fail('Expected exception not thrown for parseObject guard.');
@@ -218,7 +217,6 @@ final class ObjectParserTest extends TestCase
         }
 
         $parseList = new \ReflectionMethod($parser, 'parseList');
-        $parseList->setAccessible(true);
         try {
             $parseList->invoke($parser);
             self::fail('Expected exception not thrown for parseList guard.');
@@ -228,7 +226,6 @@ final class ObjectParserTest extends TestCase
 
         $this->setParserTokenState($parser, 'x', 999);
         $parseValue = new \ReflectionMethod($parser, 'parseValue');
-        $parseValue->setAccessible(true);
         try {
             $parseValue->invoke($parser);
             self::fail('Expected exception not thrown for parseValue default token.');
@@ -240,11 +237,9 @@ final class ObjectParserTest extends TestCase
     private function setParserTokenState(ObjectParser $parser, string|false $value, int|false $type): void
     {
         $valueProp = new \ReflectionProperty($parser, 'currentTokenValue');
-        $valueProp->setAccessible(true);
         $valueProp->setValue($parser, $value);
 
         $typeProp = new \ReflectionProperty($parser, 'currentTokenType');
-        $typeProp->setAccessible(true);
         $typeProp->setValue($parser, $type);
     }
 }
