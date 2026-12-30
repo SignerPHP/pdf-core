@@ -20,6 +20,9 @@ class SignatureObject extends PDFObject
 
     protected ?int $postContentSize = null;
 
+    /** Hex characters kept for /Contents; the /ByteRange is worked out from it. */
+    protected int $reservedContentsLength = self::SIGNATURE_MAX_LENGTH;
+
     public function __construct($oid)
     {
         parent::__construct($oid, [
@@ -85,6 +88,28 @@ class SignatureObject extends PDFObject
         return $this;
     }
 
+    /**
+     * Keep a smaller (or larger) /Contents than the default 256 KB. The value
+     * counts hex characters, so it is twice the bytes the signature may take,
+     * and must be even. The signer fills /Contents with exactly this many.
+     */
+    public function withReservedContentsLength(int $hexLength): self
+    {
+        if ($hexLength < 2 || $hexLength % 2 !== 0) {
+            throw new \InvalidArgumentException('The reserved /Contents length must be a positive even number of hex characters.');
+        }
+
+        $this->reservedContentsLength = $hexLength;
+        $this->value['Contents'] = '<'.str_repeat('0', $hexLength).'>';
+
+        return $this;
+    }
+
+    public function getReservedContentsLength(): int
+    {
+        return $this->reservedContentsLength;
+    }
+
     public function getSignatureMarkerOffset(): int
     {
         $tmpOutput = parent::toPdfEntry();
@@ -98,7 +123,7 @@ class SignatureObject extends PDFObject
     {
         $signatureSize = strlen(parent::toPdfEntry());
         $offset = $this->getSignatureMarkerOffset();
-        $startingSecondPart = $this->prevContentSize + $offset + self::SIGNATURE_MAX_LENGTH + 2;
+        $startingSecondPart = $this->prevContentSize + $offset + $this->reservedContentsLength + 2;
 
         $contentsSize = strlen(''.$this->value['Contents']);
 

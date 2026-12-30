@@ -2,7 +2,7 @@
 
 [![Packagist](https://img.shields.io/packagist/v/signerphp/pdf-core.svg)](https://packagist.org/packages/signerphp/pdf-core)
 
-Standalone PHP library for PDF parsing, object manipulation and incremental serialization. Requires PHP 8.2+, zlib, fileinfo and ctype. It has no dependency on Signer PHP, OpenSSL, certificates, signing providers or timestamp services.
+Standalone PHP library for PDF parsing, object manipulation and incremental serialization. Requires PHP 8.3+, zlib, fileinfo and ctype. It has no dependency on Signer PHP, OpenSSL, certificates, signing providers or timestamp services.
 
 ```bash
 composer require signerphp/pdf-core

@@ -153,7 +153,6 @@ final class XRef15ParserTest extends TestCase
     {
         $parser = new XRef15Parser;
         $method = new \ReflectionMethod($parser, 'decodeUnsignedInt');
-        $method->setAccessible(true);
 
         $value = $method->invoke($parser, '', 0);
 

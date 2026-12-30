@@ -121,7 +121,6 @@ final class SignatureAppearanceTest extends TestCase
     {
         $reflection = new \ReflectionClass($target);
         $prop = $reflection->getProperty($property);
-        $prop->setAccessible(true);
         $prop->setValue($target, $value);
     }
 
