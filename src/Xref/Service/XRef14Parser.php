@@ -141,13 +141,14 @@ final class XRef14Parser
      */
     private function applyEntry(array &$xrefTable, int $objectId, int $offset, int $generation, string $operation): void
     {
-        if ($offset === 0) {
-            return;
-        }
-
+        // A free entry stores the next free object number, not an offset, so it is often 0.
         if ($operation === 'f') {
             $xrefTable[$objectId] = null;
 
+            return;
+        }
+
+        if ($offset === 0) {
             return;
         }
 
@@ -275,8 +276,10 @@ final class XRef14Parser
 
         $previous = $this->parsePreviousSection($buffer, (int) $prevPosition, $visitedPositions);
 
+        // A free entry in a later section deletes the object (ISO 32000-1, 7.5.6): it must
+        // not fall back to the offset an earlier section gave it.
         foreach ($previous->table as $objectId => $offset) {
-            if (! isset($currentTable[$objectId])) {
+            if (! array_key_exists($objectId, $currentTable)) {
                 $currentTable[$objectId] = $offset;
             }
         }

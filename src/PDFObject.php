@@ -399,6 +399,11 @@ endstream
         return [$name];
     }
 
+    public function hasStream(): bool
+    {
+        return $this->stream !== null;
+    }
+
     public function getStream($raw = true): string
     {
         if ($raw === true) {
