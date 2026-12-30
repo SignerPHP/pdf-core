@@ -7,7 +7,7 @@ namespace SignerPHP\PdfCore\Form;
 final readonly class FieldLock
 {
     /**
-     * @param  list<string>  $fields  fully qualified field names; ignored for FieldLockAction::All
+     * @param  list<string>  $fields  fully qualified field names, each covering its descendants; ignored for FieldLockAction::All
      */
     public function __construct(
         public FieldLockAction $action,
@@ -18,8 +18,19 @@ final readonly class FieldLock
     {
         return match ($this->action) {
             FieldLockAction::All => true,
-            FieldLockAction::Include => in_array($fullName, $this->fields, true),
-            FieldLockAction::Exclude => ! in_array($fullName, $this->fields, true),
+            FieldLockAction::Include => $this->names($fullName),
+            FieldLockAction::Exclude => ! $this->names($fullName),
         };
+    }
+
+    private function names(string $fullName): bool
+    {
+        foreach ($this->fields as $field) {
+            if ($fullName === $field || str_starts_with($fullName, $field.'.')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

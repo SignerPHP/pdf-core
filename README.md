@@ -45,6 +45,7 @@ foreach ($form->signatureFields() as $field) {
     $signed = $history->revisionEndingAt((int) $field->signature?->signedSpanEnd());
     $changes = $signed === null ? null : $history->changesAfter($signed->index);
     // $changes->changes: list of ObjectChange (oid, added|modified|deleted, before, after)
+    // $changes->trailerChanges: trailer entries with another value (Root, Info, Encrypt)
 }
 ```
 

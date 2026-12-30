@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfCore\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfCore\Exception\PdfCoreStructureException;
 use SignerPHP\PdfCore\PdfDocument;
@@ -64,9 +65,60 @@ final class RevisionHistoryTest extends TestCase
     {
         $pdf = IncrementalPdfBuilder::onePage()
             ->revision([4 => "<< /Length 6 >>\nstream\nHello!\nendstream"])
+            ->revision([4 => "<< /Length 6 >>\nstream\nWorld!\nendstream"])
             ->pdf();
 
-        self::assertSame([[4, 'modified', null]], $this->summary(RevisionHistory::fromContent($pdf)->changesIn(1)->changes));
+        self::assertSame([[4, 'modified', null]], $this->summary(RevisionHistory::fromContent($pdf)->changesIn(2)->changes));
+    }
+
+    #[DataProvider('differentContents')]
+    public function test_contents_that_only_look_alike_are_changes(string $before, string $after): void
+    {
+        $pdf = IncrementalPdfBuilder::onePage([5 => $before])->revision([5 => $after])->pdf();
+
+        self::assertSame([5], array_column(RevisionHistory::fromContent($pdf)->changesIn(1)->changes, 'oid'));
+    }
+
+    /**
+     * @return iterable<string, array{0:string, 1:string}>
+     */
+    public static function differentContents(): iterable
+    {
+        yield 'dictionary and empty stream' => ['<< /Length 0 >>', "<< /Length 0 >>\nstream\n\nendstream"];
+        yield 'array and scalar' => ['[42]', '42'];
+        yield 'name and string' => ['/Yes', '(Yes)'];
+        yield 'spaces around a string' => ['<< /V (10) >>', '<< /V ( 10 ) >>'];
+        yield 'page content declared as a cross-reference stream' => [
+            "<< /Type /XRef /Length 6 >>\nstream\nHello!\nendstream",
+            "<< /Type /XRef /Length 6 >>\nstream\nWorld!\nendstream",
+        ];
+        yield 'page content declared as an object stream' => [
+            "<< /Type /ObjStm /Length 6 >>\nstream\nHello!\nendstream",
+            "<< /Type /ObjStm /Length 6 >>\nstream\nWorld!\nendstream",
+        ];
+    }
+
+    #[DataProvider('crossReferenceModes')]
+    public function test_pointing_the_trailer_at_another_catalog_is_a_change(string $mode): void
+    {
+        $base = IncrementalPdfBuilder::onePage([5 => '<< /Type /Catalog /Pages 2 0 R >>'], mode: $mode)->revision([], mode: $mode)->pdf();
+        $pdf = substr_replace($base, '/Root 5 0 R', (int) strrpos($base, '/Root 1 0 R'), strlen('/Root 1 0 R'));
+
+        $changes = RevisionHistory::fromContent($pdf)->changesAfter(0);
+
+        self::assertSame([], $changes->changes);
+        self::assertSame(['Root'], $changes->trailerChanges);
+        self::assertFalse($changes->isEmpty());
+        self::assertTrue(RevisionHistory::fromContent($base)->changesAfter(0)->isEmpty());
+    }
+
+    /**
+     * @return iterable<string, array{0:string}>
+     */
+    public static function crossReferenceModes(): iterable
+    {
+        yield 'table' => ['table'];
+        yield 'stream' => ['stream'];
     }
 
     public function test_changes_after_a_revision_span_every_later_save(): void
@@ -94,6 +146,17 @@ final class RevisionHistoryTest extends TestCase
         $changes = RevisionHistory::fromContent($pdf)->changesIn(1);
 
         self::assertSame([[1, 'modified', 'Catalog'], [5, 'added', 'Sig'], [6, 'added', 'Annot']], $this->summary($changes->changes));
+        self::assertSame([902, 903], $changes->containers);
+    }
+
+    public function test_object_streams_replaced_by_a_later_save_are_still_containers(): void
+    {
+        $pdf = IncrementalPdfBuilder::onePage(mode: 'stream')
+            ->revision([5 => '<< /Producer (a) >>'], mode: 'stream', inObjectStream: [5])
+            ->revision([5 => '<< /Producer (b) >>'], mode: 'stream')
+            ->pdf();
+
+        self::assertSame([[5, 'added', null]], $this->summary(RevisionHistory::fromContent($pdf)->changesAfter(0)->changes));
     }
 
     public function test_objects_left_in_an_unchanged_object_stream_are_unchanged(): void

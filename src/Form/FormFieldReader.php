@@ -9,12 +9,14 @@ use SignerPHP\PdfCore\PDFObject;
 use SignerPHP\PdfCore\PdfValue\PDFValue;
 use SignerPHP\PdfCore\PdfValue\PDFValueList;
 use SignerPHP\PdfCore\PdfValue\PDFValueObject;
+use SignerPHP\PdfCore\PdfValue\PDFValueReference;
+use SignerPHP\PdfCore\PdfValue\PDFValueSimple;
 use SignerPHP\PdfCore\Service\TrailerObjectResolver;
 use SignerPHP\PdfCore\Utils\PdfTextString;
 
 /**
  * Reads the interactive form of a document (ISO 32000-1, 12.7): walks /AcroForm /Fields,
- * builds fully qualified names, applies inherited /FT and /Ff, and resolves the widgets,
+ * builds fully qualified names, applies inherited /FT, /Ff and /V, and resolves the widgets,
  * /Lock dictionaries and signature dictionaries of signature fields.
  *
  * Reading never mutates the document. Malformed parts (dangling references, cycles in
@@ -68,16 +70,17 @@ final class FormFieldReader
 
         $fields = [];
         foreach ($this->references($acroForm->get('Fields'), 'AcroForm /Fields') as $oid) {
-            array_push($fields, ...$this->readNode($oid, null, null, 0, 0));
+            array_push($fields, ...$this->readNode($oid, null, null, 0, [null, $oid], 0));
         }
 
         return new FormStructure($fields, $this->intOrNull($acroForm->get('SigFlags')), $docMdp, $this->warnings, $encrypted);
     }
 
     /**
+     * @param  array{0:PDFValue|null,1:int}  $inheritedValue  /V of the nearest ancestor and the object that holds it
      * @return list<FormField>
      */
-    private function readNode(int $oid, ?string $parentName, ?string $inheritedType, int $inheritedFlags, int $depth): array
+    private function readNode(int $oid, ?string $parentName, ?string $inheritedType, int $inheritedFlags, array $inheritedValue, int $depth): array
     {
         if ($depth > self::MAX_DEPTH) {
             $this->warnings[] = sprintf('Field tree deeper than %d levels at object %d; skipped.', self::MAX_DEPTH, $oid);
@@ -104,14 +107,17 @@ final class FormFieldReader
         $fieldType = $this->name($node->get('FT')) ?? $inheritedType;
         $flags = $this->intOrNull($node->get('Ff')) ?? $inheritedFlags;
 
+        $fieldValue = $node->has('V') ? [$node->get('V'), $oid] : $inheritedValue;
+
         $childFields = [];
         $hasChildFields = false;
         $widgets = [];
-        foreach ($this->references($node->get('Kids'), sprintf('/Kids of object %d', $oid)) as $kidOid) {
+        $kids = $this->references($node->get('Kids'), sprintf('/Kids of object %d', $oid));
+        foreach ($kids as $kidOid) {
             $kid = $this->dictionary($kidOid);
             if ($kid !== null && $kid->has('T')) {
                 $hasChildFields = true;
-                array_push($childFields, ...$this->readNode($kidOid, $fullName, $fieldType, $flags, $depth + 1));
+                array_push($childFields, ...$this->readNode($kidOid, $fullName, $fieldType, $flags, $fieldValue, $depth + 1));
 
                 continue;
             }
@@ -142,14 +148,14 @@ final class FormFieldReader
             return [];
         }
 
-        if (! $node->has('Kids')) {
+        if ($kids === []) {
             $widgets[] = $this->widget($oid, $node);
         }
 
-        [$valueOid, $value] = $this->resolve($node->get('V'));
+        [$valueOid, $value] = $this->resolve($fieldValue[0]);
         $signature = null;
         if ($fieldType === 'Sig' && $value instanceof PDFValueObject) {
-            $signature = $this->signatureDictionary($valueOid, $value, $valueOid ?? $oid);
+            $signature = $this->signatureDictionary($valueOid, $value, $valueOid ?? $fieldValue[1]);
         }
 
         return [new FormField(
@@ -276,7 +282,7 @@ final class FormFieldReader
             return [$reference, null];
         }
 
-        return [$reference, $object->getListValue() ?? $object->getValue()];
+        return [$reference, $object->getListValue() ?? $object->getScalarValue() ?? $object->getValue()];
     }
 
     private function dictionary(int $oid): ?PDFValueObject
@@ -329,23 +335,13 @@ final class FormFieldReader
             return [];
         }
 
-        $references = $list->asObjectReferenceOrNull();
-        if (is_array($references) && $references !== []) {
-            $dictionaries = [];
-            foreach ($references as $reference) {
-                $dictionary = $this->dictionary($reference);
-                if ($dictionary !== null) {
-                    $dictionaries[] = [$reference, $dictionary];
-                }
-            }
-
-            return $dictionaries;
-        }
-
         $dictionaries = [];
         foreach ($list->val() as $entry) {
-            if ($entry instanceof PDFValueObject) {
-                $dictionaries[] = [null, $entry];
+            foreach ($this->arrayItems($entry) as $item) {
+                [$oid, $dictionary] = $this->resolve($item);
+                if ($dictionary instanceof PDFValueObject) {
+                    $dictionaries[] = [$oid, $dictionary];
+                }
             }
         }
 
@@ -353,11 +349,29 @@ final class FormFieldReader
     }
 
     /**
-     * A text string held by indirect object $owner, decrypted when a decryptor is set.
+     * The parser keeps neighbouring references of an array in one simple value ("24 0 R 22 0 R").
+     *
+     * @return list<PDFValue>
+     */
+    private function arrayItems(PDFValue $entry): array
+    {
+        if (! $entry instanceof PDFValueSimple
+            || preg_match_all('/\b(\d+)\s+\d+\s+R\b/', (string) $entry->val(), $matches) === 0) {
+            return [$entry];
+        }
+
+        return array_map(static fn (string $oid): PDFValue => new PDFValueReference((int) $oid), $matches[1]);
+    }
+
+    /**
+     * A text string, decrypted when a decryptor is set with the key of the object that holds
+     * it: its own when the string is an indirect object, $owner otherwise.
      */
     private function text(?PDFValue $value, int $owner): ?string
     {
-        $bytes = PdfTextString::bytes($value);
+        [$stringOid, $string] = $this->resolve($value);
+        $owner = $stringOid ?? $owner;
+        $bytes = PdfTextString::bytes($string);
         if ($bytes === null) {
             return null;
         }
@@ -422,11 +436,12 @@ final class FormFieldReader
 
     private function name(?PDFValue $value): ?string
     {
-        if ($value === null) {
+        [, $resolved] = $this->resolve($value);
+        if ($resolved === null || is_array($resolved->val())) {
             return null;
         }
 
-        $name = ltrim(trim((string) $value->val()), '/');
+        $name = ltrim(trim((string) $resolved->val()), '/');
 
         return $name === '' ? null : $name;
     }

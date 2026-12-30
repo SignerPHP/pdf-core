@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfCore\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfCore\Revision\DocumentRevision;
 use SignerPHP\PdfCore\Revision\RevisionLocator;
@@ -53,6 +54,51 @@ final class RevisionLocatorTest extends TestCase
 
         self::assertCount(1, $revisions);
         self::assertSame(strlen($pdf), $revisions[0]->endOffset);
+    }
+
+    #[DataProvider('markersInsideStreams')]
+    public function test_markers_inside_streams_do_not_end_revisions(string $target, string $before, string $lengthObject): void
+    {
+        $base = IncrementalPdfBuilder::onePage();
+        $first = $base->pdf();
+        $data = $before."startxref\n".strpos($first, $target)."\n%%EOF\n";
+        $length = $lengthObject === '' ? (string) strlen($data) : '6 0 R';
+        $pdf = $base->revision([
+            5 => '<< /Length '.$length." >>\nstream\n".$data."\nendstream",
+            6 => (string) strlen($data),
+        ])->pdf();
+
+        $revisions = (new RevisionLocator)->locate($pdf);
+
+        self::assertSame([strlen($first), strlen($pdf)], array_column($revisions, 'endOffset'));
+    }
+
+    /**
+     * @return iterable<string, array{0:string, 1:string, 2:string}>
+     */
+    public static function markersInsideStreams(): iterable
+    {
+        yield 'pointing at a real table' => ["xref\n", '', ''];
+        yield 'pointing at an ordinary object' => ['1 0 obj', '', ''];
+        yield 'after the word endstream in the data' => ["xref\n", "endstream\n", ''];
+        yield 'with the length in another object' => ["xref\n", '', 'indirect'];
+    }
+
+    public function test_ignores_markers_pointing_at_an_ordinary_object(): void
+    {
+        $pdf = IncrementalPdfBuilder::onePage()->pdf();
+        $tampered = $pdf."startxref\n".strpos($pdf, '1 0 obj')."\n%%EOF\n";
+
+        self::assertCount(1, (new RevisionLocator)->locate($tampered));
+    }
+
+    public function test_the_word_linearized_in_a_string_does_not_hide_a_revision(): void
+    {
+        $pdf = IncrementalPdfBuilder::onePage(catalogExtra: '/Note (/Linearized 1) ')
+            ->revision([5 => '<< /Producer (update) >>'])
+            ->pdf();
+
+        self::assertCount(2, (new RevisionLocator)->locate($pdf));
     }
 
     public function test_ignores_markers_pointing_forward_or_with_absurd_offsets(): void

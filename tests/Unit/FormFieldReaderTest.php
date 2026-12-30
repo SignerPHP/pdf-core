@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfCore\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfCore\Form\FieldLock;
 use SignerPHP\PdfCore\Form\FieldLockAction;
@@ -243,6 +244,103 @@ final class FormFieldReaderTest extends TestCase
         self::assertFalse((new FieldLock(FieldLockAction::Include, ['a']))->locks('b'));
         self::assertFalse((new FieldLock(FieldLockAction::Exclude, ['a']))->locks('a'));
         self::assertTrue((new FieldLock(FieldLockAction::Exclude, ['a']))->locks('b'));
+        self::assertTrue((new FieldLock(FieldLockAction::Include, ['a']))->locks('a.child'));
+        self::assertFalse((new FieldLock(FieldLockAction::Exclude, ['a']))->locks('a.child'));
+        self::assertFalse((new FieldLock(FieldLockAction::Include, ['a']))->locks('another'));
+    }
+
+    /**
+     * @param  array<int, string>  $overrides
+     */
+    #[DataProvider('signedFieldLayouts')]
+    public function test_finds_the_signature_however_the_field_is_written(array $overrides, string $fullName): void
+    {
+        $field = $this->read($overrides + $this->formObjects())->field($fullName);
+
+        self::assertNotNull($field);
+        self::assertTrue($field->isSignatureField());
+        self::assertSame(20, $field->signature?->oid);
+        self::assertNotSame([], $field->widgets);
+    }
+
+    /**
+     * @return iterable<string, array{0:array<int, string>, 1:string}>
+     */
+    public static function signedFieldLayouts(): iterable
+    {
+        yield 'name in another object' => [[12 => '<< /T 60 0 R /V 20 0 R >>', 60 => '(other)'], 'parent.other'];
+        yield 'type in another object' => [[11 => '<< /T (parent) /FT 60 0 R /Kids [12 0 R] >>', 60 => '/Sig'], 'parent.a'];
+        yield 'value inherited from the parent' => [[11 => '<< /T (parent) /FT /Sig /V 20 0 R /Kids [12 0 R] >>', 12 => '<< /T (a) >>'], 'parent.a'];
+        yield 'own value wins over the inherited one' => [[11 => '<< /T (parent) /FT /Sig /V 61 0 R /Kids [12 0 R] >>', 61 => '<< /Type /Sig >>'], 'parent.a'];
+        yield 'empty list of kids' => [[12 => '<< /T (a) /V 20 0 R /Kids [] >>'], 'parent.a'];
+    }
+
+    #[DataProvider('signatureReferenceLists')]
+    public function test_keeps_every_signature_reference_in_order(string $references): void
+    {
+        $objects = [20 => '<< /Type /Sig /Contents <00> /Reference '.$references.' >>'] + $this->formObjects();
+
+        $signature = $this->read($objects)->field('parent.a')?->signature;
+
+        self::assertSame(['DocMDP', 'FieldMDP'], array_column($signature->references ?? [], 'transformMethod'));
+        self::assertSame(2, $signature?->docMdpPermissions());
+        self::assertSame(['parent.b'], $signature?->fieldMdpLock()?->fields);
+    }
+
+    /**
+     * @return iterable<string, array{0:string}>
+     */
+    public static function signatureReferenceLists(): iterable
+    {
+        $docMdp = '<< /TransformMethod /DocMDP /TransformParams << /P 2 >> >>';
+        $fieldMdp = '<< /TransformMethod /FieldMDP /TransformParams << /Action /Exclude /Fields [(parent.b)] >> >>';
+
+        yield 'indirect' => ['[24 0 R 22 0 R]'];
+        yield 'inline' => ["[$docMdp $fieldMdp]"];
+        yield 'indirect then inline' => ["[24 0 R $fieldMdp]"];
+        yield 'inline then indirect' => ["[$docMdp 22 0 R]"];
+    }
+
+    public function test_missing_signature_references_are_reported(): void
+    {
+        $objects = [20 => '<< /Type /Sig /Contents <00> /Reference [99 0 R 24 0 R] >>'] + $this->formObjects();
+
+        $form = $this->read($objects);
+
+        self::assertCount(1, $form->field('parent.a')?->signature->references ?? []);
+        self::assertCount(1, $form->warnings);
+    }
+
+    public function test_strings_are_decrypted_with_their_own_key_when_kept_in_another_object(): void
+    {
+        $objects = [
+            11 => '<< /T 60 0 R /FT /Sig /V << /Type /Sig /Contents <00> /Name (N) >> /Kids [12 0 R] >>',
+            12 => '<< /T (a) >>',
+            60 => '(parent)',
+        ] + $this->formObjects() + $this->pageObjects();
+        $owners = [];
+        $pdf = IncrementalPdfBuilder::create()->withTrailerEntries('/Encrypt 99 0 R')->revision($objects)->pdf();
+
+        (new FormFieldReader)->read((new PdfDocumentPreparer)->prepare($pdf), static function (string $bytes, int $oid) use (&$owners): string {
+            $owners[$bytes] = $oid;
+
+            return $bytes;
+        });
+
+        self::assertSame(60, $owners['parent']);
+        self::assertSame(12, $owners['a']);
+        self::assertSame(11, $owners['N']);
+    }
+
+    public function test_signed_span_that_does_not_fit_an_integer_has_no_end(): void
+    {
+        $half = intdiv(PHP_INT_MAX, 2) + 1;
+        $objects = [20 => "<< /Type /Sig /ByteRange [0 1 $half $half] /Contents <00> >>"] + $this->formObjects();
+
+        $signature = $this->read($objects)->field('parent.a')?->signature;
+
+        self::assertNotNull($signature?->byteRange);
+        self::assertNull($signature->signedSpanEnd());
     }
 
     /**

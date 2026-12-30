@@ -17,10 +17,12 @@ use SignerPHP\PdfCore\XrefEntry;
  * Each revision can be opened as it was saved ({@see snapshot()}): the file truncated at
  * the end of that revision, parsed like any other PDF. Changes are found by comparing the
  * cross-reference state of two snapshots and then the parsed content of every object whose
- * location differs.
+ * location differs. The trailer entries that lead to the content are compared too.
  */
 final class RevisionHistory
 {
+    private const TRAILER_ENTRIES = ['Root', 'Info', 'Encrypt'];
+
     /** @var array<int, PdfDocument> */
     private array $snapshots = [];
 
@@ -168,8 +170,10 @@ final class RevisionHistory
         $oids = array_unique(array_merge(array_keys($beforeEntries), array_keys($afterEntries)));
         sort($oids);
 
+        $containerStreams = $this->containerStreams($from, $to);
         $changes = [];
         $identical = [];
+        $containers = [];
         foreach ($oids as $oid) {
             if ($oid === 0) {
                 continue;
@@ -185,19 +189,16 @@ final class RevisionHistory
                 continue;
             }
 
-            $old = $beforeLive ? self::load($before, $oid) : null;
-            $new = $afterLive ? self::load($after, $oid) : null;
-            if (self::isContainer($old)) {
-                [$beforeLive, $old] = [false, null];
-            }
-
-            if (self::isContainer($new)) {
-                [$afterLive, $new] = [false, null];
-            }
-
+            $beforeLive = $beforeLive && ! self::isContainer($oid, $beforeEntries[$oid], $containerStreams);
+            $afterLive = $afterLive && ! self::isContainer($oid, $afterEntries[$oid], $containerStreams);
             if (! $beforeLive && ! $afterLive) {
+                $containers[] = $oid;
+
                 continue;
             }
+
+            $old = $beforeLive ? self::load($before, $oid) : null;
+            $new = $afterLive ? self::load($after, $oid) : null;
 
             if (! $beforeLive) {
                 $changes[] = new ObjectChange($oid, ObjectChangeKind::Added, null, $new, $new === null);
@@ -220,7 +221,7 @@ final class RevisionHistory
             $changes[] = new ObjectChange($oid, ObjectChangeKind::Modified, $old, $new, $old === null || $new === null);
         }
 
-        return new RevisionChanges($from, $to, $changes, $identical);
+        return new RevisionChanges($from, $to, $changes, $identical, self::trailerChanges($before, $after), $containers);
     }
 
     private static function isLive(?XrefEntry $entry): bool
@@ -267,20 +268,77 @@ final class RevisionHistory
         }
     }
 
-    private static function isContainer(?PDFObject $object): bool
+    /**
+     * @return list<string>
+     */
+    private static function trailerChanges(PdfDocument $before, PdfDocument $after): array
     {
-        if ($object === null || ! $object->hasDictionaryValue()) {
-            return false;
-        }
+        $old = $before->getTrailerObject();
+        $new = $after->getTrailerObject();
 
-        $type = $object->getField('Type');
-        $name = $type === null ? '' : ltrim(trim((string) $type->val()), '/');
-
-        return $name === 'XRef' || $name === 'ObjStm';
+        return array_values(array_filter(
+            self::TRAILER_ENTRIES,
+            static fn (string $key): bool => serialize($old[$key]) !== serialize($new[$key]),
+        ));
     }
 
+    /**
+     * The streams that revisions $from to $to use to store cross-reference data or other
+     * objects. The role comes from how the file uses a stream, never from its /Type: a page
+     * content stream may declare /Type /XRef and is still drawn.
+     *
+     * @return array{offsets:array<int, true>, objectStreams:array<int, true>}
+     */
+    private function containerStreams(int $from, int $to): array
+    {
+        $offsets = [];
+        foreach ($this->revisions as $revision) {
+            if ($revision->startxref !== null) {
+                $offsets[$revision->startxref] = true;
+            }
+        }
+
+        $objectStreams = [];
+        for ($index = $from; $index <= $to; $index++) {
+            try {
+                $snapshot = $this->snapshot($index);
+            } catch (PdfCoreException) {
+                // Its containers are then reported as changes, which hides nothing.
+                continue;
+            }
+
+            $hybridStream = $snapshot->getTrailerObject()['XRefStm']?->asIntOrNull();
+            if ($hybridStream !== null) {
+                $offsets[$hybridStream] = true;
+            }
+
+            foreach ($snapshot->getXrefEntries() as $entry) {
+                if ($entry->isObjectStreamReference()) {
+                    $objectStreams[(int) $entry->objectStreamId()] = true;
+                }
+            }
+        }
+
+        return ['offsets' => $offsets, 'objectStreams' => $objectStreams];
+    }
+
+    /**
+     * @param  array{offsets:array<int, true>, objectStreams:array<int, true>}  $containerStreams
+     */
+    private static function isContainer(int $oid, XrefEntry $entry, array $containerStreams): bool
+    {
+        return isset($containerStreams['objectStreams'][$oid])
+            || ($entry->isDirectOffset() && isset($containerStreams['offsets'][(int) $entry->offset()]));
+    }
+
+    /**
+     * Everything that makes two objects equal: value kinds and exact strings included.
+     */
     private static function canonical(PDFObject $object): string
     {
-        return ($object->hasDictionaryValue() ? 'd' : 'o').(string) $object->getValue()."\0".$object->getStream();
+        return serialize([
+            $object->getListValue() ?? $object->getScalarValue() ?? $object->getValue(),
+            $object->hasStream() ? $object->getStream() : null,
+        ]);
     }
 }

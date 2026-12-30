@@ -37,11 +37,15 @@ final readonly class SignatureDictionary
     }
 
     /**
-     * End of the signed span (ByteRange[2] + ByteRange[3]).
+     * End of the signed span (ByteRange[2] + ByteRange[3]), null when it does not fit an integer.
      */
     public function signedSpanEnd(): ?int
     {
-        return $this->byteRange === null ? null : $this->byteRange[2] + $this->byteRange[3];
+        if ($this->byteRange === null || $this->byteRange[3] > PHP_INT_MAX - $this->byteRange[2]) {
+            return null;
+        }
+
+        return $this->byteRange[2] + $this->byteRange[3];
     }
 
     public function docMdpPermissions(): ?int
