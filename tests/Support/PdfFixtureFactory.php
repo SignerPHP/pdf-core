@@ -17,6 +17,35 @@ final class PdfFixtureFactory
             5 => $infoDictionary,
         ];
 
+        return self::serialize($objects);
+    }
+
+    /**
+     * A one-page document with a form. The page is object 3.
+     *
+     * @param  array<int, string>  $objects  Objects to add or replace, by number
+     */
+    public static function formPdf(string $acroForm, array $objects): string
+    {
+        $objects += [
+            1 => '<< /Type /Catalog /Pages 2 0 R /AcroForm '.$acroForm.' >>',
+            2 => '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            3 => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] >>',
+            5 => '<< /Producer (SignerPHP Tests) >>',
+        ];
+        for ($oid = 1, $last = max(array_keys($objects)); $oid <= $last; $oid++) {
+            $objects[$oid] ??= 'null';
+        }
+        ksort($objects);
+
+        return self::serialize($objects);
+    }
+
+    /**
+     * @param  array<int, string>  $objects
+     */
+    private static function serialize(array $objects): string
+    {
         $pdf = "%PDF-1.4\n";
         $offsets = [0 => 0];
 
