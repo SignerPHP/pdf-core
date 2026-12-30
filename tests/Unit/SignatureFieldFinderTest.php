@@ -96,6 +96,16 @@ final class SignatureFieldFinderTest extends TestCase
                 [10 => "<< /FT 11 0 R /T 12 0 R /V 13 0 R /P 3 0 R $rect >>", 11 => '/Sig', 12 => '(Sign)', 13 => 'null'],
                 [['Sign', 0, $box, false]],
             ],
+            'null entries do not hide the inherited ones' => [
+                '<< /Fields [10 0 R] >>',
+                [10 => '<< /FT /Sig /T (a) /V 12 0 R /Kids [11 0 R] >>', 11 => "<< /T (b) /FT null /V null /P 3 0 R $rect >>", 12 => '<< /Type /Sig >>'],
+                [['a.b', 0, $box, true]],
+            ],
+            'rectangle with coordinates in other objects' => [
+                '<< /Fields [10 0 R] >>',
+                [10 => '<< /FT /Sig /T (Sign) /P 3 0 R /Rect [11 0 R 20 110 12 0 R] >>', 11 => '10', 12 => '70'],
+                [['Sign', 0, $box, false]],
+            ],
             'null value and swapped corners' => [
                 '<< /Fields [10 0 R] >>',
                 [10 => '<< /FT /Sig /T (Sign) /V null /P 3 0 R /Rect [110 70 10 20] >>'],
@@ -120,6 +130,16 @@ final class SignatureFieldFinderTest extends TestCase
         ];
     }
 
+    public function test_reads_the_flags_kept_in_another_object(): void
+    {
+        $fields = $this->find(PdfFixtureFactory::formPdf(
+            '<< /Fields [10 0 R] >>',
+            [10 => '<< /FT /Sig /T (Sign) /F 11 0 R >>', 11 => '2'],
+        ));
+
+        self::assertTrue($fields[0]->hidden);
+    }
+
     #[DataProvider('names')]
     public function test_decodes_the_name_to_utf8(string $literal, string $expected): void
     {
@@ -141,6 +161,8 @@ final class SignatureFieldFinderTest extends TestCase
             'PDFDocEncoding' => ["(\xE7\xE3o)", 'ção'],
             'PDFDocEncoding outside ISO-8859-1' => ["(\xE7 \\240 \x80)", 'ç € •'],
             'spaces around' => ['( Sign )', ' Sign '],
+            'accents of PDFDocEncoding' => ['(Sign \\030)', 'Sign ˘'],
+            'line endings' => ["(a\r\nb\rc\\\r\nd)", "a\nb\ncd"],
             'escaped characters' => ['(a \\(b\\) \\\\ c)', 'a (b) \\ c'],
         ];
     }

@@ -27,6 +27,8 @@ final class SignatureFieldFinder
 
     /** Bytes of PDFDocEncoding that differ from ISO-8859-1 (ISO 32000-1, annex D). */
     private const PDF_DOC_ENCODING = [
+        0x18 => 0x02D8, 0x19 => 0x02C7, 0x1A => 0x02C6, 0x1B => 0x02D9, 0x1C => 0x02DD, 0x1D => 0x02DB,
+        0x1E => 0x02DA, 0x1F => 0x02DC,
         0x80 => 0x2022, 0x81 => 0x2020, 0x82 => 0x2021, 0x83 => 0x2026, 0x84 => 0x2014, 0x85 => 0x2013,
         0x86 => 0x0192, 0x87 => 0x2044, 0x88 => 0x2039, 0x89 => 0x203A, 0x8A => 0x2212, 0x8B => 0x2030,
         0x8C => 0x201E, 0x8D => 0x201C, 0x8E => 0x201D, 0x8F => 0x2018, 0x90 => 0x2019, 0x91 => 0x201A,
@@ -84,8 +86,8 @@ final class SignatureFieldFinder
         }
 
         $name = $this->qualifiedName($parentName, $this->direct($pdfDocument, $object['T'] ?? null));
-        $type = isset($object['FT']) ? (string) $this->direct($pdfDocument, $object['FT']) : $inheritedType;
-        $value = isset($object['V']) ? $this->direct($pdfDocument, $object['V']) : $inheritedValue;
+        $type = $this->direct($pdfDocument, $object['FT'] ?? null)?->__toString() ?? $inheritedType;
+        $value = $this->direct($pdfDocument, $object['V'] ?? null) ?? $inheritedValue;
 
         $widgets = [];
         foreach ($this->references($pdfDocument, $object['Kids'] ?? null) as $kidOid) {
@@ -108,12 +110,12 @@ final class SignatureFieldFinder
         }
 
         $widget = $widgets[0] ?? $object;
-        $flags = ($widget['F'] ?? null)?->asIntOrNull() ?? 0;
+        $flags = $this->direct($pdfDocument, $widget['F'] ?? null)?->asIntOrNull() ?? 0;
         $fields[] = new SignatureField(
             $name,
             $this->pageOf($pdfDocument, $widget),
             $this->rect($pdfDocument, $widget['Rect'] ?? null),
-            $value !== null && (string) $value !== 'null' && (string) $value !== '()',
+            $value !== null && (string) $value !== '()',
             ($flags & (self::FLAG_HIDDEN | self::FLAG_NO_VIEW)) !== 0,
             $object->getOid(),
             $widget->getOid(),
@@ -145,7 +147,7 @@ final class SignatureFieldFinder
                     ($match[2] ?? '') !== '' => '',
                     default => self::ESCAPES[$match[3]] ?? $match[3],
                 },
-                $bytes,
+                (string) preg_replace('/\r\n?/', "\n", $bytes),
             );
         }
 
@@ -158,13 +160,11 @@ final class SignatureFieldFinder
         }
 
         // Many writers store UTF-8 without the marker. Otherwise it is PDFDocEncoding.
-        return preg_match('//u', $bytes) === 1
-            ? $bytes
-            : (string) preg_replace_callback(
-                '/[\x80-\xFF]/',
-                static fn (array $match): string => self::codePointToUtf8(self::PDF_DOC_ENCODING[ord($match[0])] ?? ord($match[0])),
-                $bytes,
-            );
+        return (string) preg_replace_callback(
+            preg_match('//u', $bytes) === 1 ? '/[\x18-\x1F]/' : '/[\x18-\x1F\x80-\xFF]/',
+            static fn (array $match): string => self::codePointToUtf8(self::PDF_DOC_ENCODING[ord($match[0])] ?? ord($match[0])),
+            $bytes,
+        );
     }
 
     private function utf16BeToUtf8(string $bytes): string
@@ -219,7 +219,12 @@ final class SignatureFieldFinder
     private function rect(PdfDocument $pdfDocument, ?PDFValue $value): array
     {
         $list = $this->listOf($pdfDocument, $value);
-        $numbers = $list === null ? [] : preg_split('/\s+/', trim(implode(' ', $list->val())), -1, PREG_SPLIT_NO_EMPTY);
+        $coordinates = preg_replace_callback(
+            '/\b(\d+)\s+\d+\s+R\b/',
+            static fn (array $match): string => (string) $pdfDocument->getObject((int) $match[1])?->getScalarValue(),
+            $list === null ? '' : implode(' ', $list->val()),
+        );
+        $numbers = preg_split('/\s+/', (string) $coordinates, -1, PREG_SPLIT_NO_EMPTY);
         if (! is_array($numbers) || count($numbers) !== 4) {
             return [0.0, 0.0, 0.0, 0.0];
         }
@@ -245,16 +250,15 @@ final class SignatureFieldFinder
         return $value instanceof PDFValueList ? $value : $this->resolve($pdfDocument, $value)?->getListValue();
     }
 
-    /** Any value of a dictionary can be a reference to an object that holds it. */
+    /** Any value of a dictionary can be a reference to an object that holds it, and null is the same as absent. */
     private function direct(PdfDocument $pdfDocument, ?PDFValue $value): ?PDFValue
     {
-        if (! is_int($value?->asObjectReferenceOrNull())) {
-            return $value;
+        if (is_int($value?->asObjectReferenceOrNull())) {
+            $object = $this->resolve($pdfDocument, $value);
+            $value = $object === null ? null : ($object->getScalarValue() ?? $value);
         }
 
-        $object = $this->resolve($pdfDocument, $value);
-
-        return $object === null ? null : ($object->getScalarValue() ?? $value);
+        return (string) $value === 'null' ? null : $value;
     }
 
     private function resolve(PdfDocument $pdfDocument, ?PDFValue $value): ?PDFObject
