@@ -25,6 +25,16 @@ final class SignatureFieldFinder
 
     private const ESCAPES = ['n' => "\n", 'r' => "\r", 't' => "\t", 'b' => "\x08", 'f' => "\f"];
 
+    /** Bytes of PDFDocEncoding that differ from ISO-8859-1 (ISO 32000-1, annex D). */
+    private const PDF_DOC_ENCODING = [
+        0x80 => 0x2022, 0x81 => 0x2020, 0x82 => 0x2021, 0x83 => 0x2026, 0x84 => 0x2014, 0x85 => 0x2013,
+        0x86 => 0x0192, 0x87 => 0x2044, 0x88 => 0x2039, 0x89 => 0x203A, 0x8A => 0x2212, 0x8B => 0x2030,
+        0x8C => 0x201E, 0x8D => 0x201C, 0x8E => 0x201D, 0x8F => 0x2018, 0x90 => 0x2019, 0x91 => 0x201A,
+        0x92 => 0x2122, 0x93 => 0xFB01, 0x94 => 0xFB02, 0x95 => 0x0141, 0x96 => 0x0152, 0x97 => 0x0160,
+        0x98 => 0x0178, 0x99 => 0x017D, 0x9A => 0x0131, 0x9B => 0x0142, 0x9C => 0x0153, 0x9D => 0x0161,
+        0x9E => 0x017E, 0xA0 => 0x20AC,
+    ];
+
     /**
      * @return list<SignatureField>
      */
@@ -73,9 +83,9 @@ final class SignatureFieldFinder
             return;
         }
 
-        $name = $this->qualifiedName($parentName, $object['T'] ?? null);
-        $type = isset($object['FT']) ? (string) $object['FT'] : $inheritedType;
-        $value = $object['V'] ?? $inheritedValue;
+        $name = $this->qualifiedName($parentName, $this->direct($pdfDocument, $object['T'] ?? null));
+        $type = isset($object['FT']) ? (string) $this->direct($pdfDocument, $object['FT']) : $inheritedType;
+        $value = isset($object['V']) ? $this->direct($pdfDocument, $object['V']) : $inheritedValue;
 
         $widgets = [];
         foreach ($this->references($pdfDocument, $object['Kids'] ?? null) as $kidOid) {
@@ -147,13 +157,12 @@ final class SignatureFieldFinder
             return substr($bytes, 3);
         }
 
-        // Many writers store UTF-8 without the marker. Otherwise it is PDFDocEncoding, whose
-        // letters match ISO-8859-1.
+        // Many writers store UTF-8 without the marker. Otherwise it is PDFDocEncoding.
         return preg_match('//u', $bytes) === 1
             ? $bytes
             : (string) preg_replace_callback(
                 '/[\x80-\xFF]/',
-                static fn (array $match): string => self::codePointToUtf8(ord($match[0])),
+                static fn (array $match): string => self::codePointToUtf8(self::PDF_DOC_ENCODING[ord($match[0])] ?? ord($match[0])),
                 $bytes,
             );
     }
@@ -234,6 +243,18 @@ final class SignatureFieldFinder
     private function listOf(PdfDocument $pdfDocument, ?PDFValue $value): ?PDFValueList
     {
         return $value instanceof PDFValueList ? $value : $this->resolve($pdfDocument, $value)?->getListValue();
+    }
+
+    /** Any value of a dictionary can be a reference to an object that holds it. */
+    private function direct(PdfDocument $pdfDocument, ?PDFValue $value): ?PDFValue
+    {
+        if (! is_int($value?->asObjectReferenceOrNull())) {
+            return $value;
+        }
+
+        $object = $this->resolve($pdfDocument, $value);
+
+        return $object === null ? null : ($object->getScalarValue() ?? $value);
     }
 
     private function resolve(PdfDocument $pdfDocument, ?PDFValue $value): ?PDFObject

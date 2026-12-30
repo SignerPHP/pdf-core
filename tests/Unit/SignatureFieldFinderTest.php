@@ -91,6 +91,11 @@ final class SignatureFieldFinderTest extends TestCase
                 [10 => "<< /FT /Sig /T (Sign) /V 11 0 R /P 3 0 R $rect >>", 11 => '<< /Type /Sig >>'],
                 [['Sign', 0, $box, true]],
             ],
+            'type, name and null value kept in other objects' => [
+                '<< /Fields [10 0 R] >>',
+                [10 => "<< /FT 11 0 R /T 12 0 R /V 13 0 R /P 3 0 R $rect >>", 11 => '/Sig', 12 => '(Sign)', 13 => 'null'],
+                [['Sign', 0, $box, false]],
+            ],
             'null value and swapped corners' => [
                 '<< /Fields [10 0 R] >>',
                 [10 => '<< /FT /Sig /T (Sign) /V null /P 3 0 R /Rect [110 70 10 20] >>'],
@@ -134,6 +139,8 @@ final class SignatureFieldFinderTest extends TestCase
             'UTF-8 with marker' => ["(\xEF\xBB\xBFção)", 'ção'],
             'UTF-8 without marker' => ['(ção)', 'ção'],
             'PDFDocEncoding' => ["(\xE7\xE3o)", 'ção'],
+            'PDFDocEncoding outside ISO-8859-1' => ["(\xE7 \\240 \x80)", 'ç € •'],
+            'spaces around' => ['( Sign )', ' Sign '],
             'escaped characters' => ['(a \\(b\\) \\\\ c)', 'a (b) \\ c'],
         ];
     }
@@ -179,6 +186,52 @@ final class SignatureFieldFinderTest extends TestCase
             'indirect form' => ['20 0 R', [10 => "<< /FT /Sig /T (Sign) $widget >>", 20 => '<< /Fields [10 0 R] >>']],
             'separated widget' => ['<< /Fields [10 0 R] >>', [10 => '<< /FT /Sig /T (Sign) /Kids [11 0 R] >>', 11 => "<< /Parent 10 0 R $widget >>"]],
         ];
+    }
+
+    #[DataProvider('literalNames')]
+    public function test_the_name_is_written_as_it_was(string $literal): void
+    {
+        $document = (new PdfDocumentPreparer)->prepare(
+            PdfFixtureFactory::formPdf('<< /Fields [10 0 R] >>', [10 => "<< /FT /Sig /T $literal /P 3 0 R /Rect [10 20 110 70] >>"])
+        );
+        $name = (new SignatureFieldFinder)->find($document)[0]->name;
+
+        $document->addObject((new SignatureObjectAssembler)->assemble($document, SignatureAppearance::new(), Metadata::new(), fieldName: $name));
+        $fields = $this->find((new IncrementalUpdateWriter)->write($document)->raw());
+
+        self::assertSame($name, $fields[0]->name);
+        self::assertTrue($fields[0]->signed);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function literalNames(): array
+    {
+        return [
+            'spaces around' => ['( Sign )'],
+            'UTF-16 ending in a byte that is a space' => ["(\xFE\xFF\x00S\x01\x20)"],
+        ];
+    }
+
+    public function test_a_failure_in_the_appearance_leaves_the_field_unsigned(): void
+    {
+        $document = (new PdfDocumentPreparer)->prepare(
+            PdfFixtureFactory::formPdf('<< /Fields [10 0 R] >>', [10 => '<< /FT /Sig /T (Sign) /P 3 0 R /Rect [10 20 110 70] >>'])
+        );
+        $document->addObject($document->getObject(10));
+
+        try {
+            (new SignatureObjectAssembler)->assemble(
+                $document,
+                SignatureAppearance::new()->withBackgroundImage(''),
+                Metadata::new(),
+                fieldName: 'Sign',
+            );
+            self::fail('An empty image was accepted.');
+        } catch (PdfCoreStructureException) {
+            self::assertFalse((new SignatureFieldFinder)->find($document)[0]->signed);
+        }
     }
 
     public function test_an_invisible_field_gets_no_appearance(): void

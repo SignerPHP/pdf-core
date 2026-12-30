@@ -99,7 +99,6 @@ final class SignatureObjectAssembler
 
         $signatureObject = $pdfDocument->createObject([], SignatureObject::class, false);
         assert($signatureObject instanceof SignatureObject);
-        $fieldObject['V'] = new PDFValueReference($signatureObject->getOid());
 
         if ($field->page !== null && $field->hasVisibleRectangle() && $this->isVisible($appearance)) {
             $originalRect = $widgetObject['Rect'];
@@ -113,6 +112,9 @@ final class SignatureObjectAssembler
             );
             $widgetObject['Rect'] = $originalRect;
         }
+
+        // Last, so a failure above does not leave the field as signed.
+        $fieldObject['V'] = new PDFValueReference($signatureObject->getOid());
 
         $acroForm = $this->resolveOrCreateAcroForm($pdfDocument, $rootObject);
         $acroForm['SigFlags'] = 3;

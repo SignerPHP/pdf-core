@@ -26,6 +26,8 @@ class PDFObject implements ArrayAccess, Stringable
 
     private bool $hasListValue;
 
+    private ?PDFValue $scalarValue = null;
+
     public function __construct(protected int $oid, array|PDFValue|null $value = null, int $generation = 0)
     {
         if ($value === null) {
@@ -45,6 +47,10 @@ class PDFObject implements ArrayAccess, Stringable
         // indirect arrays and scalars, including dictionaries with numeric keys.
         $this->hasDictionaryValue = $value instanceof PDFValueObject;
         $this->hasListValue = $value instanceof PDFValueList;
+
+        if (! $this->hasDictionaryValue && ! $this->hasListValue) {
+            $this->scalarValue = $value;
+        }
 
         if (! $value instanceof PDFValueObject) {
             $value = new PDFValueObject((array) $value->val());
@@ -117,6 +123,14 @@ endstream
     public function getListValue(): ?PDFValueList
     {
         return $this->hasListValue ? new PDFValueList(array_values($this->value->val())) : null;
+    }
+
+    /**
+     * Return the value of an indirect name, string, number or null, or null for a dictionary or an array.
+     */
+    public function getScalarValue(): ?PDFValue
+    {
+        return $this->scalarValue;
     }
 
     public function hasField(string $field): bool
