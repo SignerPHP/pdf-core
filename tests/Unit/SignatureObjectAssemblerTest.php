@@ -331,8 +331,12 @@ final class SignatureObjectAssemblerTest extends TestCase
             Metadata::new()
         );
 
-        self::assertSame(3, $root['SigFlags']->asIntOrNull());
-        self::assertInstanceOf(PDFValueList::class, $root['Fields']);
+        $acroForm = $root['AcroForm'];
+        self::assertInstanceOf(PDFValueObject::class, $acroForm);
+        self::assertSame(3, $acroForm['SigFlags']->asIntOrNull());
+        self::assertInstanceOf(PDFValueList::class, $acroForm['Fields']);
+        self::assertCount(2, $acroForm['Fields']->val());
+        self::assertFalse(isset($root['Fields']));
     }
 
     public function test_assemble_replaces_malformed_perms_value_with_docmdp_dictionary(): void
