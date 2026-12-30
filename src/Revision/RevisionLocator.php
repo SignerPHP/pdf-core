@@ -92,7 +92,7 @@ final class RevisionLocator
     }
 
     /**
-     * The data of every stream in the file, in order. The end comes from a direct /Length when
+     * The data of every stream in the file, in order. The end comes from /Length when
      * `endstream` follows it, so that data containing the word `endstream` does not end early;
      * otherwise the data ends at the next `endstream`.
      *
@@ -100,11 +100,12 @@ final class RevisionLocator
      */
     private function streamBodies(string $pdfContent): array
     {
+        $integers = $this->integerObjects($pdfContent);
         $bodies = [];
         $position = 0;
         while (preg_match('/>>\s*+stream(?:\r\n|\n|\r)/', $pdfContent, $match, PREG_OFFSET_CAPTURE, $position) === 1) {
             $start = $match[0][1] + strlen($match[0][0]);
-            $end = $this->declaredStreamEnd($pdfContent, $position, $match[0][1], $start)
+            $end = $this->declaredStreamEnd($pdfContent, $integers, $position, $match[0][1], $start)
                 ?? strpos($pdfContent, 'endstream', $start);
             if ($end === false) {
                 break;
@@ -117,17 +118,40 @@ final class RevisionLocator
         return $bodies;
     }
 
-    private function declaredStreamEnd(string $pdfContent, int $from, int $dictionaryEnd, int $start): ?int
+    /**
+     * Every value written for each object that holds only an integer, as an indirect /Length does.
+     *
+     * @return array<int, list<int>>
+     */
+    private function integerObjects(string $pdfContent): array
+    {
+        $integers = [];
+        preg_match_all('/\b(\d{1,10})\s+\d{1,5}\s+obj\s*+(\d{1,18})\s*+endobj\b/', $pdfContent, $matches, PREG_SET_ORDER);
+        foreach ($matches as $match) {
+            $integers[(int) $match[1]][] = (int) $match[2];
+        }
+
+        return $integers;
+    }
+
+    /**
+     * @param  array<int, list<int>>  $integers
+     */
+    private function declaredStreamEnd(string $pdfContent, array $integers, int $from, int $dictionaryEnd, int $start): ?int
     {
         $header = substr($pdfContent, $from, $dictionaryEnd - $from);
         $object = strrpos($header, ' obj');
         if ($object === false
-            || preg_match_all('/\/Length\s+(\d{1,18})\b(?!\s+\d+\s+R\b)/', $header, $matches, 0, $object) === false) {
+            || preg_match_all('/\/Length\s+(\d{1,18})\b(\s+\d+\s+R\b)?/', $header, $matches, PREG_SET_ORDER, $object) === false) {
             return null;
         }
 
-        foreach ($matches[1] as $length) {
-            $end = $start + (int) $length;
+        $lengths = array_merge(...array_map(
+            static fn (array $match): array => isset($match[2]) ? $integers[(int) $match[1]] ?? [] : [(int) $match[1]],
+            $matches,
+        ));
+        foreach ($lengths as $length) {
+            $end = $start + $length;
             if ($end <= strlen($pdfContent) && preg_match('/\G\s*+endstream\b/', $pdfContent, $match, 0, $end) === 1) {
                 return $end;
             }

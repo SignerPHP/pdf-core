@@ -82,6 +82,7 @@ final class RevisionLocatorTest extends TestCase
         yield 'pointing at an ordinary object' => ['1 0 obj', '', ''];
         yield 'after the word endstream in the data' => ["xref\n", "endstream\n", ''];
         yield 'with the length in another object' => ["xref\n", '', 'indirect'];
+        yield 'after the word endstream, with the length in another object' => ["xref\n", "endstream\n", 'indirect'];
     }
 
     public function test_ignores_markers_pointing_at_an_ordinary_object(): void
