@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfCore\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use SignerPHP\PdfCore\Exception\PdfCoreParsingException;
 use SignerPHP\PdfCore\ObjectParser;
 use SignerPHP\PdfCore\Parsing\ObjectLexer;
 use SignerPHP\PdfCore\StreamReader;
@@ -132,6 +134,38 @@ final class ObjectLexerTest extends TestCase
         $lexer->start(new StreamReader('(abc'));
         $this->expectExceptionMessage('Invalid string');
         $lexer->nextToken();
+    }
+
+    /**
+     * @return array<string, array{0:string}>
+     */
+    public static function strayDelimiterProvider(): array
+    {
+        return [
+            'opening brace' => ['{'],
+            'closing brace' => ['}'],
+            'closing parenthesis' => [')'],
+            'single greater-than sign' => ['> '],
+        ];
+    }
+
+    #[DataProvider('strayDelimiterProvider')]
+    public function test_lexer_rejects_stray_delimiter_instead_of_returning_an_empty_token(string $input): void
+    {
+        $lexer = new ObjectLexer;
+        $lexer->start(new StreamReader($input));
+
+        $this->expectException(PdfCoreParsingException::class);
+        $this->expectExceptionMessage('Unexpected delimiter: '.$input[0]);
+        $lexer->nextToken();
+    }
+
+    #[DataProvider('strayDelimiterProvider')]
+    public function test_parser_stops_at_stray_delimiter_in_dictionary_value(string $input): void
+    {
+        $this->expectException(PdfCoreParsingException::class);
+        $this->expectExceptionMessage('Unexpected delimiter: '.$input[0]);
+        (new ObjectParser)->parseString('<< /Key '.$input.' >>');
     }
 
     public function test_advance_char_returns_false_when_buffer_is_not_initialized(): void
