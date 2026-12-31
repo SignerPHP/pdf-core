@@ -179,6 +179,10 @@ final class ObjectLexer
             }
         }
 
+        if ($token === '') {
+            throw new PdfCoreParsingException('Unexpected delimiter: '.$this->currentChar);
+        }
+
         $type = match ($token) {
             'obj' => ObjectParser::T_OBJECT_BEGIN,
             'endobj' => ObjectParser::T_OBJECT_END,
